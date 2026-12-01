@@ -13,27 +13,37 @@ function fmt(n) {
 /**
  * Return the reply for a message (a string, a LINE message object, or an array of them),
  * or null for unrelated messages so the bot stays quiet in groups.
+ * Commands must start with "/" (or the full-width "／"); character lines work without it.
  */
 function handleText(ctx) {
   const raw = ctx.text.trim();
-  const text = stripMentions(ctx.text, ctx.mention).replace(/\s+/g, ' ').trim();
-  let m;
-  if ((m = text.match(new RegExp('^欠我 ?' + AMOUNT + '(.*)$')))) return addDebtCommand(ctx, true, m[1], m[2]);
-  if ((m = text.match(new RegExp('^我欠 ?' + AMOUNT + '(.*)$')))) return addDebtCommand(ctx, false, m[1], m[2]);
-  if ((m = text.match(new RegExp('^還我 ?' + AMOUNT + '$')))) return repayCommand(ctx, true, m[1]);
-  if ((m = text.match(new RegExp('^我還 ?' + AMOUNT + '$')))) return repayCommand(ctx, false, m[1]);
-  if ((m = text.match(/^刪除 ?#?(\d+)$/))) return deleteCommand(ctx, Number(m[1]));
-  if ((m = text.match(/^同意(?:刪除)? ?#?(\d+)$/))) return answerDeleteCommand(ctx, Number(m[1]), true);
-  if ((m = text.match(/^拒絕(?:刪除)? ?#?(\d+)$/))) return answerDeleteCommand(ctx, Number(m[1]), false);
-  if (text === '催' && raw !== '催') return nagCommand(ctx);
-  if (['查帳', '欠多少', '帳單'].includes(raw)) return statusCommand(ctx);
-  if (['帳本', '排行榜', '排行', '欠款排行'].includes(raw)) return boardCommand(ctx);
-  if (['利息', '規則'].includes(raw)) return RULES_TEXT;
-  if (['說明', 'help', '指令'].includes(raw)) return HELP_TEXT;
+  if (/^[\/／]/.test(raw)) return handleCommand(ctx);
   if (['拿酷魯', 'ナックル', 'Knuckle', 'knuckle'].some((k) => raw.includes(k))) return pick(KNUCKLE_LINES);
   if (['取立人', 'トリタテン'].some((k) => raw.includes(k))) return pick(TORITATEN_LINES);
   if (['波特克林', 'ポットクリン', 'Potclean', 'potclean'].some((k) => raw.includes(k))) return pick(CATCHPHRASES);
   return null;
+}
+
+function handleCommand(ctx) {
+  const text = stripMentions(ctx.text, ctx.mention)
+    .trim()
+    .replace(/^[\/／]/, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  let m;
+  if ((m = text.match(new RegExp('^欠我 ?' + AMOUNT + '(.*)$')))) return addDebtCommand(ctx, true, m[1], m[2]);
+  if ((m = text.match(new RegExp('^我欠 ?' + AMOUNT + '(.*)$')))) return addDebtCommand(ctx, false, m[1], m[2]);
+  if ((m = text.match(new RegExp('^還我 ?' + AMOUNT + '$')))) return repayCommand(ctx, true, m[1]);
+  if ((m = text.match(new RegExp('^我還 ?' + AMOUNT + '$')))) return claimRepaidCommand(ctx, m[1]);
+  if ((m = text.match(/^刪除 ?#?(\d+)$/))) return deleteCommand(ctx, Number(m[1]));
+  if ((m = text.match(/^同意(?:刪除)? ?#?(\d+)$/))) return answerDeleteCommand(ctx, Number(m[1]), true);
+  if ((m = text.match(/^拒絕(?:刪除)? ?#?(\d+)$/))) return answerDeleteCommand(ctx, Number(m[1]), false);
+  if (text === '催') return nagCommand(ctx);
+  if (['查帳', '欠多少', '帳單'].includes(text)) return statusCommand(ctx);
+  if (['帳本', '排行榜', '排行', '欠款排行'].includes(text)) return boardCommand(ctx);
+  if (['利息', '規則'].includes(text)) return RULES_TEXT;
+  if (['說明', 'help', '指令'].includes(text)) return HELP_TEXT;
+  return '我看不懂這個指令耶～打「/說明」看看怎麼用吧！';
 }
 
 // ---------- Mentions ----------
@@ -50,7 +60,7 @@ function stripMentions(text, mention) {
 /** The one other user mentioned in the message, as { id } or { error }. */
 function mentionedUser(ctx) {
   const list = ((ctx.mention && ctx.mention.mentionees) || []).filter((x) => x.type === 'user' && !x.isSelf);
-  if (!list.length) return { error: '要用 LINE 的 @ 標記對方喔！例如「@小明 欠我 500」' };
+  if (!list.length) return { error: '要用 LINE 的 @ 標記對方喔！例如「/欠我 @小明 500」' };
   if (list.length > 1) return { error: '一次只能跟一個人記帳喔～' };
   if (!list[0].userId) return { error: '我看不到對方的 LINE 帳號耶～請對方先加我為好友，再試一次！' };
   if (list[0].userId === ctx.userId) return { error: '自己跟自己借錢是在幹嘛啦～' };
@@ -175,6 +185,7 @@ function addDebtCommand(ctx, senderIsCreditor, amountText, rest) {
   return `噗～記下來了！\n#${d.id} ${d.debtorName} 欠 ${d.creditorName} ${debtDetail(d)}\n我會一直盯著的喔～`;
 }
 
+/** Only the creditor records repayments: "/還我 @B 200". */
 function repayCommand(ctx, senderIsCreditor, amountText) {
   const amount = parseAmount(amountText);
   if (!(amount > 0)) return '還 0 是在開玩笑嗎～';
@@ -189,6 +200,23 @@ function repayCommand(ctx, senderIsCreditor, amountText) {
   return text;
 }
 
+/** "/我還 @A 200" from the debtor is not recorded; it asks the creditor to confirm with "/還我". */
+function claimRepaidCommand(ctx, amountText) {
+  const amount = parseAmount(amountText);
+  if (!(amount > 0)) return '還 0 是在開玩笑嗎～';
+  const p = parties(ctx, false);
+  if (p.error) return p.error;
+  const debts = openDebts(ctx.chatId).filter((d) => d.creditorId === p.creditor.id && d.debtorId === p.debtor.id);
+  if (!debts.length) return `${p.debtor.name} 沒有欠 ${p.creditor.name} 錢喔，還什麼還啦～`;
+  const total = debts.reduce((sum, d) => sum + owedAmount(d), 0);
+  return mentionMessage(
+    `{u} ${p.debtor.name} 說還了你 ${fmt(amount)}（總共欠 ${fmt(total)}）～\n` +
+      `收到錢的話，請打「/還我 @${p.debtor.name} ${fmt(amount).replace(/,/g, '')}」幫他記下來喔！\n` +
+      '（@ 要從清單點選；還款要收款人記才算數）',
+    p.creditor.id
+  );
+}
+
 function deleteCommand(ctx, id) {
   const d = findOpenDebt(ctx.chatId, id);
   if (!d) return `找不到 #${id} 這筆帳耶～（可能已經還清或刪掉了）`;
@@ -199,7 +227,7 @@ function deleteCommand(ctx, id) {
   if (ctx.userId !== d.debtorId) return `#${id} 跟你沒關係喔，只有 ${d.creditorName} 或 ${d.debtorName} 可以處理～`;
   setDeleteRequest(d, ctx.userId);
   return mentionMessage(
-    `{u} ${d.debtorName} 說這筆帳記錯了，想刪掉：\n#${id} ${d.debtorName} 欠 ${d.creditorName} ${debtDetail(d)}\n回「同意 #${id}」或「拒絕 #${id}」吧！`,
+    `{u} ${d.debtorName} 說這筆帳記錯了，想刪掉：\n#${id} ${d.debtorName} 欠 ${d.creditorName} ${debtDetail(d)}\n回「/同意 #${id}」或「/拒絕 #${id}」吧！`,
     d.creditorId
   );
 }
@@ -208,7 +236,7 @@ function answerDeleteCommand(ctx, id, approve) {
   const d = findOpenDebt(ctx.chatId, id);
   if (!d) return `找不到 #${id} 這筆帳耶～（可能已經還清或刪掉了）`;
   if (ctx.userId !== d.creditorId) return `只有 ${d.creditorName} 可以決定要不要刪 #${id} 喔～`;
-  if (!d.deleteRequestedBy) return `#${id} 沒有人申請刪除喔～要刪的話直接「刪除 #${id}」就好`;
+  if (!d.deleteRequestedBy) return `#${id} 沒有人申請刪除喔～要刪的話直接「/刪除 #${id}」就好`;
   if (approve) {
     removeDebt(d);
     return `${d.creditorName} 同意了，#${id} 刪掉囉～`;

@@ -7,21 +7,25 @@ It runs on Google Apps Script (`gas/`): free and never sleeps. The bot replies i
 
 ## Commands
 
+Every command starts with `/` (the full-width `／` works too). `@B` can go anywhere in the message.
+
 | Message | What it does |
 |---|---|
-| `@B 欠我 500` | Record that B owes you 500. It counts right away, no confirmation |
-| `我欠 @A 500` | Record that you owe A 500 |
+| `/欠我 @B 500` | Record that B owes you 500. It counts right away, no confirmation |
+| `/我欠 @A 500` | Record that you owe A 500 |
 | …`晚餐` `月息 1%` `期限 12/31` | Optional, after the amount: a note, monthly simple interest (added every 30 days), a due date |
-| `@B 還我 200` / `我還 @A 200` | Record a repayment. It pays off the oldest debts first, interest before principal |
-| `查帳` | What you owe and what you are owed, netted per person |
-| `帳本` | Everyone's unpaid debts in this group, plus overdue / due-soon items |
-| `催 @B` | Potclean @-mentions B with what B owes you |
-| `刪除 #12` | Creditor: delete debt #12. Debtor: ask the creditor to delete it |
-| `同意 #12` / `拒絕 #12` | Creditor: approve / reject a delete request |
-| `說明` / `規則` | Help / rules |
-| Contains `波特克林`, `拿酷魯`, `取立人` | Character lines |
+| `/還我 @B 200` | Creditor records that B paid back 200. It pays off the oldest debts first, interest before principal |
+| `/我還 @A 200` | Debtor says they paid A. Not recorded: it @-mentions A to confirm with `/還我` |
+| `/查帳` | What you owe and what you are owed, netted per person |
+| `/帳本` | Everyone's unpaid debts in this group, plus overdue / due-soon items |
+| `/催 @B` | Potclean @-mentions B with what B owes you |
+| `/刪除 #12` | Creditor: delete debt #12. Debtor: ask the creditor to delete it |
+| `/同意 #12` / `/拒絕 #12` | Creditor: approve / reject a delete request |
+| `/說明` / `/規則` | Help / rules |
+| Contains `波特克林`, `拿酷魯`, `取立人` (no `/` needed) | Character lines |
 
-Every other message is ignored, so the bot does not flood the group.
+Messages without `/` are ignored (apart from the character lines), so the bot does not jump into normal conversation.
+Only the creditor can record a repayment, so a debtor cannot clear a debt on their own.
 Mentions must be real LINE @-mentions. If the bot cannot see someone's LINE ID, that person needs to add the bot as a friend first.
 
 ## Ledger (Google Sheet)
