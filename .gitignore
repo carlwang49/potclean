@@ -1,2 +1,4 @@
 .DS_Store
 .env
+.clasp.json
+.clasprc.json
