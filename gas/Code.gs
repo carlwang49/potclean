@@ -1,19 +1,21 @@
 /**
- * 波特克林（ポットクリン / Potclean）LINE Bot — Google Apps Script 版
+ * Potclean (ポットクリン) LINE Bot — Google Apps Script version
  *
- * 規則（參考原作「天上不知唯我獨損」）：
- * - 借出後，每經過 INTEREST_INTERVAL 秒，利息複利 +10%（原作是每 10 秒一成）
- * - 欠款超過 BANKRUPT_LIMIT 就破產，取立人登場，一段時間內不能再借（原作是 30 天不能用念）
- * - 全額還清，波特克林就會消失
+ * Rules (based on "A Hundred-Fold Return" from the original manga):
+ * - After borrowing, 10% compound interest is added every INTEREST_INTERVAL seconds
+ *   (in the manga it is 10% every 10 seconds)
+ * - Once the debt exceeds BANKRUPT_LIMIT you go bankrupt, Toritaten appears, and you
+ *   cannot borrow for a while (in the manga you lose your Nen for 30 days)
+ * - Repay everything and Potclean disappears
  *
- * 需要的「指令碼屬性」（專案設定 → 指令碼屬性）：
- *   LINE_CHANNEL_ACCESS_TOKEN  必填
- *   WEBHOOK_KEY                必填，自訂一串亂碼，Webhook URL 要帶 ?key=這串
- *   INTEREST_INTERVAL / BANKRUPT_LIMIT / BANKRUPT_DURATION  選填（秒 / 金額 / 秒）
- *   REMIND_HOURS               選填，主動催債間隔（1/2/4/6/8/12 小時，預設 6）
+ * Script Properties (Project Settings → Script Properties):
+ *   LINE_CHANNEL_ACCESS_TOKEN  required
+ *   WEBHOOK_KEY                required; any random string, the Webhook URL must include ?key=<this>
+ *   INTEREST_INTERVAL / BANKRUPT_LIMIT / BANKRUPT_DURATION  optional (seconds / amount / seconds)
+ *   REMIND_HOURS               optional; reminder interval in hours (1/2/4/6/8/12, default 6)
  *
- * 主動催債：在編輯器上方選 setupReminder 按「執行」一次即可啟用；
- * 選 stopReminder 執行則停用。
+ * Debt reminders: select setupReminder in the editor toolbar and click Run once to enable;
+ * run stopReminder to disable.
  */
 
 const PROPS = PropertiesService.getScriptProperties();
@@ -68,7 +70,7 @@ const JOIN_TEXT = '噗～大家好！我是波特克林！\n有人想跟拿酷�
 // ---------- LINE webhook ----------
 
 function doPost(e) {
-  // Apps Script 讀不到 X-Line-Signature header，改用 URL 上的密鑰擋掉非 LINE 的請求
+  // Apps Script cannot read the X-Line-Signature header, so a key in the URL is used to reject non-LINE requests
   if (!e || !e.parameter || e.parameter.key !== PROPS.getProperty('WEBHOOK_KEY')) {
     return ContentService.createTextOutput('forbidden');
   }
@@ -124,7 +126,7 @@ function withLock(fn) {
   }
 }
 
-/** 取得使用者在該聊天室的顯示名稱（快取 6 小時），失敗就叫「某人」。 */
+/** Get the user's display name in this chat (cached for 6 hours); falls back to "某人" (someone). */
 function getName(chatId, userId) {
   const cache = CacheService.getScriptCache();
   const cacheKey = 'name:' + chatId + ':' + userId;
@@ -146,7 +148,7 @@ function getName(chatId, userId) {
   return '某人';
 }
 
-// ---------- 帳本（存在指令碼屬性，key 為 loan:<聊天室>:<使用者>） ----------
+// ---------- Ledger (stored in Script Properties, key is loan:<chatId>:<userId>) ----------
 
 function now() {
   return Date.now() / 1000;
@@ -174,7 +176,7 @@ function fmt(n) {
   return Math.round(n).toLocaleString('en-US');
 }
 
-/** 把利息結算進本金，回傳目前的借款（或 null）。 */
+/** Roll accrued interest into the principal. Returns the current loan, or null. */
 function settle(chatId, userId, t) {
   const loan = loadLoan(chatId, userId);
   if (!loan) return null;
@@ -195,7 +197,7 @@ function bankruptText(name, amount) {
   );
 }
 
-/** 欠款爆表就宣告破產，回傳 true。 */
+/** Declare bankruptcy if the debt is over the limit; returns true if so. */
 function goBankruptIfOver(chatId, userId, loan, t) {
   if (!loan || loan.principal <= BANKRUPT_LIMIT) return false;
   saveLoan(chatId, userId, null);
@@ -203,7 +205,7 @@ function goBankruptIfOver(chatId, userId, loan, t) {
   return true;
 }
 
-/** 破產處理：剛破產或還在破產冷卻中就回傳訊息。 */
+/** Bankruptcy check: returns a message if the user just went bankrupt or is still in the cooldown. */
 function checkBankrupt(chatId, userId, loan, t, name) {
   if (goBankruptIfOver(chatId, userId, loan, t)) return bankruptText(name, loan.principal);
   const until = Number(PROPS.getProperty(bankruptKey(chatId, userId)) || 0);
@@ -234,7 +236,7 @@ function borrow(chatId, userId, amount) {
   );
 }
 
-/** payerId 幫 targetId 還錢；兩者相同就是自己還。 */
+/** payerId repays on behalf of targetId; if they are the same, the user is repaying their own loan. */
 function repay(chatId, payerId, targetId, amount) {
   const t = now();
   const helping = payerId !== targetId;
@@ -272,7 +274,7 @@ function status(chatId, userId) {
   );
 }
 
-/** 結算某聊天室所有人的欠款，順便讓爆表的人破產。 */
+/** Settle every loan in a chat, and bankrupt anyone over the limit along the way. */
 function collectBoard(chatId, allProps) {
   const t = now();
   const prefix = `loan:${chatId}:`;
@@ -307,7 +309,7 @@ function leaderboard(chatId) {
   return '📜 欠款排行榜\n' + formatBoard(board);
 }
 
-// ---------- 主動催債（時間觸發） ----------
+// ---------- Debt reminders (time-driven trigger) ----------
 
 function remindDebtors() {
   withLock(() => {
@@ -326,20 +328,20 @@ function remindDebtors() {
   });
 }
 
-/** 在編輯器執行一次，啟用每 REMIND_HOURS 小時催債。 */
+/** Run once from the editor to send reminders every REMIND_HOURS hours. */
 function setupReminder() {
   stopReminder();
   ScriptApp.newTrigger('remindDebtors').timeBased().everyHours(REMIND_HOURS).create();
 }
 
-/** 在編輯器執行一次，停用催債。 */
+/** Run once from the editor to stop reminders. */
 function stopReminder() {
   ScriptApp.getProjectTriggers()
     .filter((tr) => tr.getHandlerFunction() === 'remindDebtors')
     .forEach((tr) => ScriptApp.deleteTrigger(tr));
 }
 
-// ---------- 指令判斷 ----------
+// ---------- Command parsing ----------
 
 const AMOUNT = '\\s*(\\d+(?:\\.\\d+)?)';
 
@@ -347,7 +349,7 @@ function pick(list) {
   return list[Math.floor(Math.random() * list.length)];
 }
 
-/** 依訊息內容回覆，不相關的訊息回傳 null（在群組中不會插話）。 */
+/** Return a reply for the message, or null for unrelated messages (so the bot stays quiet in groups). */
 function handleText(chatId, userId, text, mention) {
   text = text.trim();
   let m;

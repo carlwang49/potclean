@@ -1,10 +1,12 @@
-"""波特克林（ポットクリン / Potclean）的台詞與「天上不知唯我獨損」借貸邏輯。
+"""Potclean (ポットクリン) catchphrases and the "A Hundred-Fold Return" lending logic.
 
-與 LINE 無關的純邏輯，方便單獨測試。
-規則（參考原作）：
-- 借出後，每經過 INTEREST_INTERVAL 秒，利息複利 +10%（原作是每 10 秒一成）
-- 欠款超過 BANKRUPT_LIMIT 就「破產」，取立人登場，一段時間內不能再借（原作是 30 天不能用念）
-- 全額還清，波特克林就會消失
+Pure logic with no LINE dependency, so it can be tested on its own.
+Rules (based on the original manga):
+- After borrowing, 10% compound interest is added every INTEREST_INTERVAL seconds
+  (in the manga it is 10% every 10 seconds)
+- Once the debt exceeds BANKRUPT_LIMIT you go bankrupt, Toritaten appears, and you
+  cannot borrow for a while (in the manga you lose your Nen for 30 days)
+- Repay everything and Potclean disappears
 """
 
 import math
@@ -15,9 +17,9 @@ import time
 from dataclasses import dataclass
 
 INTEREST_RATE = 0.10
-INTEREST_INTERVAL = int(os.getenv("INTEREST_INTERVAL", "10"))  # 秒
+INTEREST_INTERVAL = int(os.getenv("INTEREST_INTERVAL", "10"))  # seconds
 BANKRUPT_LIMIT = int(os.getenv("BANKRUPT_LIMIT", "10000"))
-BANKRUPT_DURATION = int(os.getenv("BANKRUPT_DURATION", "1800"))  # 秒
+BANKRUPT_DURATION = int(os.getenv("BANKRUPT_DURATION", "1800"))  # seconds
 
 CATCHPHRASES = [
     "噗～我是波特克林！負責幫拿酷魯大人計算利息的喔！",
@@ -50,7 +52,7 @@ RULES_TEXT = (
 @dataclass
 class Loan:
     principal: float
-    since: float  # 上次結算時間
+    since: float  # time interest was last settled
 
     def debt(self, now: float) -> float:
         periods = int((now - self.since) // INTEREST_INTERVAL)
@@ -58,7 +60,7 @@ class Loan:
 
 
 class Ledger:
-    """記帳本，key 為 (聊天室 id, 使用者 id)。存在記憶體，重啟就清空。"""
+    """Ledger keyed by (chat id, user id). Kept in memory, so it is cleared on restart."""
 
     def __init__(self, clock=time.time):
         self.clock = clock
@@ -66,7 +68,7 @@ class Ledger:
         self.bankrupt_until: dict[tuple[str, str], float] = {}
 
     def _settle(self, key, now) -> Loan | None:
-        """把利息結算進本金，並處理破產。回傳目前的借款（或 None）。"""
+        """Roll accrued interest into the principal. Returns the current loan, or None."""
         loan = self.loans.get(key)
         if loan is None:
             return None
@@ -140,7 +142,7 @@ AMOUNT_RE = r"\s*(\d+(?:\.\d+)?)"
 
 
 def handle_text(ledger: Ledger, key, text: str) -> str | None:
-    """依訊息內容回覆，不相關的訊息回傳 None（在群組中不會插話）。"""
+    """Return a reply for the message, or None for unrelated messages (so the bot stays quiet in groups)."""
     text = text.strip()
     if m := re.fullmatch(r"借" + AMOUNT_RE, text):
         amount = float(m.group(1))
